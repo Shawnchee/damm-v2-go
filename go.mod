@@ -1,4 +1,4 @@
-module github.com/dannwee/dbc-go
+module github.com/MeteoraAg/damm-v2-go
 
 go 1.26.0
 
