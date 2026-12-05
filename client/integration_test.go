@@ -81,6 +81,8 @@ func TestClient(t *testing.T) {
 		{"RemoveLiquidityRejectsHighMin", func(t *testing.T) { e.removeLiquidityHighMin(ctx, t) }},
 		{"GetPositionsByUser", func(t *testing.T) { e.getPositionsByUser(ctx, t) }},
 		{"GetUserPositionByPool", func(t *testing.T) { e.getUserPositionByPool(ctx, t) }},
+		{"OriginalReadsMatchClient", func(t *testing.T) { e.originalReads(ctx, t) }},
+		{"PositionNftAccountOverride", func(t *testing.T) { e.positionNftAccountOverride(ctx, t) }},
 		// The steps below use a second pool whose token A is a Token-2022 mint.
 		{"CreateToken2022Pool", func(t *testing.T) { t22 = e.createToken2022Pool(ctx, t) }},
 		{"SwapToken2022AToB", func(t *testing.T) { e.swapOn(ctx, t, t22, true, quote.ExactIn, 10_000_000, nil) }},
