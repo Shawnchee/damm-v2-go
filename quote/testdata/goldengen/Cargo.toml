@@ -1,0 +1,16 @@
+[package]
+name = "goldengen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Pinned to release 0.2.5, whose swap path the mainnet binary runs.
+[dependencies]
+cp-amm = { git = "https://github.com/MeteoraAg/damm-v2", rev = "5398b5c7c534de014091132da37c6478cce671a8", features = ["no-entrypoint", "no-custom-entrypoint"] }
+rust-sdk = { git = "https://github.com/MeteoraAg/damm-v2", rev = "5398b5c7c534de014091132da37c6478cce671a8" }
+bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
+serde_json = "1"
+
+# The program is built with overflow checks; keep them so a raw overflow fails here too.
+[profile.release]
+overflow-checks = true
