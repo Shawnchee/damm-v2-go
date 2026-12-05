@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	bin "github.com/gagliardetto/binary"
 	"github.com/gagliardetto/solana-go"
@@ -249,8 +250,10 @@ func (e *env) addLiquidityLowMax(ctx context.Context, t *testing.T) {
 }
 
 // market is a pool whose token B is wrapped SOL, with token A's mint and token program.
+// transferFeeA is token A's transfer fee for the quote; nil means none.
 type market struct {
 	pool, mintA, programA solana.PublicKey
+	transferFeeA          *quote.TransferFee
 }
 
 // mainMarket is the SPL token pool most steps use.
@@ -258,34 +261,50 @@ func (e *env) mainMarket() market {
 	return market{pool: e.pool, mintA: e.mintA, programA: solana.TokenProgramID}
 }
 
+// Pool settings the swap checks read (state/pool.rs CollectFeeMode).
+const (
+	collectBothToken   = 0
+	collectOnlyB       = 1
+	collectCompounding = 2
+)
+
+// Activation types (utils/activation_handler.rs).
+const (
+	activationSlot      = 0
+	activationTimestamp = 1
+)
+
+// mintedA is how much token A createMarket mints to the trader.
+const mintedA = 10_000_000_000
+
+// landed is a checked swap: the quote at the clock the program saw, that clock, and
+// whether the clock change since sending moved the quote.
+type landed struct {
+	quote.QuoteResult
+	slot, timestamp uint64
+	moved           bool
+}
+
 // swap runs swapOn on the main pool.
-func (e *env) swap(ctx context.Context, t *testing.T, aToB bool, mode quote.SwapMode, amount uint64, referral *solana.PublicKey) quote.QuoteResult {
+func (e *env) swap(ctx context.Context, t *testing.T, aToB bool, mode quote.SwapMode, amount uint64, referral *solana.PublicKey) landed {
 	return e.swapOn(ctx, t, e.mainMarket(), aToB, mode, amount, referral)
 }
 
-// swapOn quotes, swaps with the quote as the limit, and checks every quoted number on chain.
+// swapOn quotes at the latest clock, swaps with that quote's limit, then quotes the
+// pre-swap pool again at the landed transaction's slot and block time, which is what the
+// program used, and checks every number on chain against that second quote.
 // referral is a token account for the fee token, or nil.
-func (e *env) swapOn(ctx context.Context, t *testing.T, m market, aToB bool, mode quote.SwapMode, amount uint64, referral *solana.PublicKey) quote.QuoteResult {
+func (e *env) swapOn(ctx context.Context, t *testing.T, m market, aToB bool, mode quote.SwapMode, amount uint64, referral *solana.PublicKey) landed {
 	pool := e.readPoolAt(ctx, t, m.pool)
-	var feeA *quote.TransferFee
-	if m.programA.Equals(solana.Token2022ProgramID) {
-		feeA = &quote.TransferFee{} // no transfer fee extension
-	}
 	slot, ts := e.clock(ctx, t)
-	q, err := e.c.GetQuote(client.GetQuoteParams{
-		Pool: pool, AToB: aToB, SwapMode: mode, Amount: amount,
-		HasReferral: referral != nil, CurrentSlot: slot, CurrentTimestamp: ts, TokenATransferFee: feeA,
-	})
-	if err != nil {
-		t.Fatalf("quote: %v", err)
-	}
-	limit := q.MinimumAmountOut
+	sent := e.mustQuote(t, m, pool, aToB, mode, amount, referral != nil, slot, ts)
+	limit := sent.MinimumAmountOut
 	if mode == quote.ExactOut {
-		limit = q.MaximumAmountIn
+		limit = sent.MaximumAmountIn
 	}
 	ixs, err := e.c.Swap(ctx, client.SwapParams{
 		Pool: m.pool, Owner: e.trader.PublicKey(), AToB: aToB, SwapMode: mode,
-		Amount: amount, Limit: limit, RateLimited: q.RateLimited, ReferralTokenAccount: referral,
+		Amount: amount, Limit: limit, RateLimited: sent.RateLimited, ReferralTokenAccount: referral,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -298,29 +317,57 @@ func (e *env) swapOn(ctx context.Context, t *testing.T, m market, aToB bool, mod
 		refBefore = e.balance(t, *referral)
 	}
 	sig := e.send(t, ixs, e.trader)
+	slot, ts = e.landedClock(ctx, t, sig)
+	q := e.mustQuote(t, m, pool, aToB, mode, amount, referral != nil, slot, ts)
 	aAfter, bAfter := e.traderBalancesOn(t, m)
 	va, vb := e.balance(t, pool.TokenAVault), e.balance(t, pool.TokenBVault)
-	t.Logf("%s: in %d, out %d, fee %d (lp %d, protocol %d, referral %d)", sig, q.AmountIn, q.AmountOut, q.TotalFee, q.ClaimingFee, q.ProtocolFee, q.ReferralFee)
+	t.Logf("%s slot %d time %d: in %d, out %d, fee %d (lp %d, compounding %d, protocol %d, referral %d)",
+		sig, slot, ts, q.AmountIn, q.AmountOut, q.TotalFee, q.ClaimingFee, q.CompoundingFee, q.ProtocolFee, q.ReferralFee)
+	moved := sent.AmountIn != q.AmountIn || sent.AmountOut != q.AmountOut || sent.TotalFee != q.TotalFee
+	if moved {
+		t.Logf("clock moved the quote: sent in %d out %d fee %d", sent.AmountIn, sent.AmountOut, sent.TotalFee)
+	}
 
-	// BothToken pools take the fee from the output token; the referral fee leaves the output vault.
+	// state/fee.rs get_fee_mode: B to A in OnlyB and Compounding pools takes the fee from the
+	// input; every other swap takes it from the output. The referral fee leaves that vault.
+	feeOnInput := !aToB && pool.CollectFeeMode != collectBothToken
+	feeOnA := !aToB && pool.CollectFeeMode == collectBothToken
+	refIn, refOut := uint64(0), q.ReferralFee
+	if feeOnInput {
+		refIn, refOut = q.ReferralFee, 0
+	}
+	// Swap wraps Amount (or Limit for exact-out) of SOL, so the unspent part stays wrapped.
+	wrapped := amount
+	if mode == quote.ExactOut {
+		wrapped = limit
+	}
 	if aToB {
 		checkEqual(t, "A spent", aBefore-aAfter, q.AmountIn)
 		checkEqual(t, "B received", bAfter-bBefore, q.AmountOut)
-		checkEqual(t, "vault A in", va-vaBefore, q.AmountIn)
-		checkEqual(t, "vault B out", vbBefore-vb, q.AmountOut+q.ReferralFee)
+		checkEqual(t, "vault A in", va-vaBefore, q.AmountIn-refIn)
+		checkEqual(t, "vault B out", vbBefore-vb, q.AmountOut+refOut)
 	} else {
-		// Swap wraps Amount (or Limit for exact-out) and the pool takes AmountIn of it.
-		wrapped := amount
-		if mode == quote.ExactOut {
-			wrapped = limit
-		}
-		checkEqual(t, "SOL left after swap", bAfter-bBefore, wrapped-q.AmountIn)
+		checkEqual(t, "SOL spent", wrapped-(bAfter-bBefore), q.AmountIn)
 		checkEqual(t, "A received", aAfter-aBefore, q.AmountOut)
-		checkEqual(t, "vault B in", vb-vbBefore, q.AmountIn)
-		checkEqual(t, "vault A out", vaBefore-va, q.AmountOut+q.ReferralFee)
+		checkEqual(t, "vault B in", vb-vbBefore, q.AmountIn-refIn)
+		checkEqual(t, "vault A out", vaBefore-va, q.AmountOut+refOut)
 	}
+
 	after := e.readPoolAt(ctx, t, m.pool)
-	lp, protocol := feeDeltas(pool, after, !aToB)
+	// state/pool.rs apply_swap_result: reserves move by the fee-excluded amounts, and the
+	// compounding fee is added back to reserve B.
+	resIn, resOut := q.AmountIn, q.AmountOut+q.TotalFee
+	if feeOnInput {
+		resIn, resOut = q.AmountIn-q.TotalFee, q.AmountOut
+	}
+	wantA, wantB := pool.TokenAAmount-resOut, pool.TokenBAmount+resIn
+	if aToB {
+		wantA, wantB = pool.TokenAAmount+resIn, pool.TokenBAmount-resOut
+	}
+	checkEqual(t, "reserve A", after.TokenAAmount, wantA)
+	checkEqual(t, "reserve B", after.TokenBAmount, wantB+q.CompoundingFee)
+
+	lp, protocol := feeDeltas(pool, after, feeOnA)
 	checkEqual(t, "lp fee", lp, q.ClaimingFee+q.CompoundingFee)
 	checkEqual(t, "protocol fee", protocol, q.ProtocolFee)
 	checkEqual(t, "total fee", q.ClaimingFee+q.CompoundingFee+q.ProtocolFee+q.ReferralFee, q.TotalFee)
@@ -331,6 +378,28 @@ func (e *env) swapOn(ctx context.Context, t *testing.T, m market, aToB bool, mod
 	}
 	if got := u128(after.SqrtPrice); got.Cmp(q.NextSqrtPrice) != 0 {
 		t.Errorf("sqrt price = %s, quote %s", got, q.NextSqrtPrice)
+	}
+	// The program stamps the dynamic fee with its clock when the price crosses a bin.
+	if d := after.PoolFees.DynamicFee; d.LastUpdateTimestamp != pool.PoolFees.DynamicFee.LastUpdateTimestamp {
+		checkEqual(t, "dynamic fee timestamp = block time", d.LastUpdateTimestamp, ts)
+	}
+	return landed{QuoteResult: q, slot: slot, timestamp: ts, moved: moved}
+}
+
+// quoteOn quotes a swap on pool, read beforehand, at the given clock.
+func (e *env) quoteOn(m market, pool *cp_amm.Pool, aToB bool, mode quote.SwapMode, amount uint64, referral bool, slot, ts uint64) (quote.QuoteResult, error) {
+	return e.c.GetQuote(client.GetQuoteParams{
+		Pool: pool, AToB: aToB, SwapMode: mode, Amount: amount, HasReferral: referral,
+		CurrentSlot: slot, CurrentTimestamp: ts, TokenATransferFee: m.transferFeeA,
+	})
+}
+
+// mustQuote is quoteOn that fails the test on an error.
+func (e *env) mustQuote(t *testing.T, m market, pool *cp_amm.Pool, aToB bool, mode quote.SwapMode, amount uint64, referral bool, slot, ts uint64) quote.QuoteResult {
+	t.Helper()
+	q, err := e.quoteOn(m, pool, aToB, mode, amount, referral, slot, ts)
+	if err != nil {
+		t.Fatalf("quote at slot %d time %d: %v", slot, ts, err)
 	}
 	return q
 }
@@ -477,32 +546,88 @@ func (e *env) getUserPositionByPool(ctx context.Context, t *testing.T) {
 // createToken2022Pool creates a pool of a new Token-2022 mint and wrapped SOL, so every
 // method must pick Token-2022 for token A.
 func (e *env) createToken2022Pool(ctx context.Context, t *testing.T) market {
-	mint := e.newMint(t, solana.Token2022ProgramID, 6)
-	e.mintTo(t, mint, solana.Token2022ProgramID, e.trader.PublicKey(), 10_000_000_000)
+	m := e.createMarket(ctx, t, poolSetup{
+		mintA:    e.newMint(t, solana.Token2022ProgramID, 6),
+		programA: solana.Token2022ProgramID,
+		baseFee:  flatFee(cliffFee),
+	})
+	p := e.readPoolAt(ctx, t, m.pool)
+	checkEqual(t, "token A flag (1 = Token-2022)", uint64(p.TokenAFlag), 1)
+	checkEqual(t, "token A reserve", p.TokenAAmount, e.balance(t, p.TokenAVault))
+	return m
+}
+
+// poolSetup is the part of a test pool that varies. Zero values mean: a new SPL mint,
+// the full price range at price 1, initLiquidity, BothToken, slot activation now.
+type poolSetup struct {
+	mintA, programA   solana.PublicKey
+	baseFee           basefee.BaseFee
+	dynamicFee        *cp_amm.DynamicFeeParameters
+	collectFeeMode    uint8
+	compoundingFeeBps uint16
+	activationType    uint8
+	activationDelay   uint64 // slots or seconds after the create transaction is built
+	sqrtMin, sqrtMax  bin.Uint128
+	liquidity         uint64 // shifted left 64
+}
+
+// createMarket mints token A to the trader, wraps SOL, and creates a pool of token A and
+// wrapped SOL through the client with the trader as creator and payer.
+func (e *env) createMarket(ctx context.Context, t *testing.T, s poolSetup) market {
+	t.Helper()
+	if s.programA.IsZero() {
+		s.programA = solana.TokenProgramID
+	}
+	if s.mintA.IsZero() {
+		s.mintA = e.newMint(t, s.programA, 6)
+	}
+	if s.sqrtMin.Hi == 0 && s.sqrtMin.Lo == 0 {
+		s.sqrtMin, s.sqrtMax = bin.Uint128{Lo: minSqrtPrice}, toUint128(maxSqrtPrice)
+	}
+	if s.liquidity == 0 {
+		s.liquidity = initLiquidity
+	}
+	e.mintTo(t, s.mintA, s.programA, e.trader.PublicKey(), mintedA)
 	e.wrapSOL(t, e.trader, 2_000_000_000)
+	var activationPoint *uint64
+	if s.activationDelay > 0 {
+		slot, ts := e.clock(ctx, t)
+		point := slot + s.activationDelay
+		if s.activationType == activationTimestamp {
+			point = ts + s.activationDelay
+		}
+		activationPoint = &point
+	}
 	nft := solana.NewWallet()
 	ixs, err := e.c.CreateCustomPool(ctx, client.CreateCustomPoolParams{
-		TokenAMint: mint, TokenBMint: solana.WrappedSol, PositionNftMint: nft.PublicKey(),
+		TokenAMint: s.mintA, TokenBMint: solana.WrappedSol, PositionNftMint: nft.PublicKey(),
 		Creator: e.trader.PublicKey(), Payer: e.trader.PublicKey(),
-		BaseFee: basefee.BaseFee{
-			Mode:          basefee.TimeSchedulerLinear,
-			TimeScheduler: &cp_amm.BorshFeeTimeScheduler{CliffFeeNumerator: cliffFee},
-		},
-		SqrtMinPrice: bin.Uint128{Lo: minSqrtPrice}, SqrtMaxPrice: toUint128(maxSqrtPrice), SqrtPrice: bin.Uint128{Hi: 1},
-		Liquidity: liquidity(initLiquidity), ActivationType: 1,
+		BaseFee: s.baseFee, DynamicFee: s.dynamicFee, CompoundingFeeBps: s.compoundingFeeBps,
+		SqrtMinPrice: s.sqrtMin, SqrtMaxPrice: s.sqrtMax, SqrtPrice: bin.Uint128{Hi: 1},
+		Liquidity: liquidity(s.liquidity), ActivationType: s.activationType,
+		CollectFeeMode: s.collectFeeMode, ActivationPoint: activationPoint,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.send(t, ixs, e.trader, nft.PrivateKey)
-	pool, err := client.CustomizablePoolAddress(mint, solana.WrappedSol)
+	pool, err := client.CustomizablePoolAddress(s.mintA, solana.WrappedSol)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := e.readPoolAt(ctx, t, pool)
-	checkEqual(t, "token A flag (1 = Token-2022)", uint64(p.TokenAFlag), 1)
-	checkEqual(t, "token A reserve", p.TokenAAmount, e.balance(t, p.TokenAVault))
-	return market{pool: pool, mintA: mint, programA: solana.Token2022ProgramID}
+	m := market{pool: pool, mintA: s.mintA, programA: s.programA}
+	if s.programA.Equals(solana.Token2022ProgramID) {
+		m.transferFeeA = &quote.TransferFee{} // no transfer fee extension
+	}
+	return m
+}
+
+// flatFee is a time scheduler with no periods: the cliff fee forever.
+func flatFee(numerator uint64) basefee.BaseFee {
+	return basefee.BaseFee{
+		Mode:          basefee.TimeSchedulerLinear,
+		TimeScheduler: &cp_amm.BorshFeeTimeScheduler{CliffFeeNumerator: numerator},
+	}
 }
 
 // --- helpers ---
@@ -547,7 +672,25 @@ func (e *env) traderBalancesOn(t *testing.T, m market) (uint64, uint64) {
 		e.balance(t, ataFor(t, e.trader.PublicKey(), solana.WrappedSol, solana.TokenProgramID))
 }
 
-// clock returns the latest confirmed slot and its block time. The test pool's fee is flat, so a later slot at swap time gives the same result.
+// landedClock returns a confirmed transaction's slot and block time. The block time is
+// the slot's Clock unix_timestamp, so this is the clock the program saw.
+func (e *env) landedClock(ctx context.Context, t *testing.T, sig solana.Signature) (uint64, uint64) {
+	t.Helper()
+	var version uint64
+	opts := &rpc.GetTransactionOpts{Commitment: rpc.CommitmentConfirmed, MaxSupportedTransactionVersion: &version}
+	// The RPC can lag the confirmation it just reported, so retry briefly.
+	for range 25 {
+		tx, err := e.v.RPC.GetTransaction(ctx, sig, opts)
+		if err == nil && tx.BlockTime != nil {
+			return tx.Slot, uint64(*tx.BlockTime)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("transaction %s: no slot and block time after 5 s", sig)
+	return 0, 0
+}
+
+// clock returns the latest confirmed slot and its block time.
 func (e *env) clock(ctx context.Context, t *testing.T) (uint64, uint64) {
 	t.Helper()
 	slot, err := e.v.RPC.GetSlot(ctx, rpc.CommitmentConfirmed)
