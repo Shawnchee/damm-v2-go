@@ -61,6 +61,7 @@ Known limits:
 - The pool base fee (32 bytes) and the creation base fee (27 bytes) are plain byte arrays. Package `basefee` decodes and encodes them per fee mode, by hand: the generated `PodAligned*` types expect an account discriminator that these bytes do not have.
 - Not generated: the pool and event authority PDAs, the fixed pool authority address, events, and the IDL constants.
 - The IDL is one release behind the program source, so instructions added since then have no generated builder.
+- `@codama/renderers-go` 2.1.0 writes option fields inside structs without their Borsh Some/None byte: `PoolFeeParameters.DynamicFee`, `InitializeCustomizablePoolParameters.ActivationPoint`, `InitializePoolParameters.ActivationPoint`, `VestingParameters.CliffPoint` and three fields of `UpdatePoolFeesParameters`. The program misreads or rejects that data (pool creation fails with `InstructionDidNotDeserialize`), so `client.CreateCustomPool` encodes its arguments itself. The generated builders for `initialize_pool`, `initialize_pool_with_dynamic_config`, `lock_position` and `update_pool_fees` still have the bug.
 
 ## Base fee codec
 
@@ -95,10 +96,77 @@ It ports the swap path of program release 0.2.5, which is what mainnet runs (the
 
 It returns an error instead of an amount when the program would fail the swap, including the checks the program runs after the swap math. It also returns an error before the pool's activation point (the whitelisted vault's early access is not supported) and when a mint has a non-zero Token-2022 transfer fee, which it does not compute. For a Token-2022 mint, pass its transfer fee, or a zero `TransferFee` if it has none.
 
+## Client
+
+Package `client` builds instructions and reads accounts. Each method finds the accounts its instruction needs (PDAs, token accounts, each mint's token program, the position NFT account) and returns instructions; you set the blockhash, sign and send.
+
+```go
+import "github.com/MeteoraAg/damm-v2-go/client"
+
+c, err := client.NewDammClient("https://api.devnet.solana.com")
+
+ixs, err := c.CreateCustomPool(ctx, client.CreateCustomPoolParams{TokenAMint: mintA, TokenBMint: solana.WrappedSol, PositionNftMint: nft1, Creator: creator, Payer: payer,
+	BaseFee: basefee.BaseFee{Mode: basefee.TimeSchedulerLinear, TimeScheduler: &cpamm.BorshFeeTimeScheduler{CliffFeeNumerator: 10_000_000}},
+	SqrtMinPrice: minSqrt, SqrtMaxPrice: maxSqrt, SqrtPrice: sqrtPrice, Liquidity: liquidity, ActivationType: 1, CollectFeeMode: 0})
+pool, err := client.CustomizablePoolAddress(mintA, solana.WrappedSol)
+
+ixs, err = c.CreatePosition(ctx, client.CreatePositionParams{Pool: pool, PositionNftMint: nft2, Owner: owner, Payer: owner})
+add, err := c.AddLiquidity(ctx, client.AddLiquidityParams{Pool: pool, PositionNftMint: nft2, Owner: owner, LiquidityDelta: delta, MaxAmountA: maxA, MaxAmountB: maxB})
+
+q, err := c.GetQuote(client.GetQuoteParams{Pool: poolState, AToB: true, SwapMode: quote.ExactIn, Amount: 1_000_000, SlippageBps: 50, CurrentSlot: slot, CurrentTimestamp: now})
+ixs, err = c.Swap(ctx, client.SwapParams{Pool: pool, Owner: owner, AToB: true, SwapMode: quote.ExactIn, Amount: 1_000_000, Limit: q.MinimumAmountOut, RateLimited: q.RateLimited})
+```
+
+| Method | Returns | Reads over RPC |
+| --- | --- | --- |
+| `CreateCustomPool` | create payer token accounts, `initialize_customizable_pool` | both mints |
+| `CreatePosition` | `create_position` | nothing |
+| `AddLiquidity` | create owner token accounts, `add_liquidity` | pool, both mints |
+| `RemoveLiquidity` | create owner token accounts, `remove_liquidity` | pool, both mints |
+| `GetQuote` | quote, no instruction | nothing |
+| `Swap` | create owner token accounts, wrap SOL if the input is wSOL, `swap2` | pool, both mints |
+| `ClaimPositionFee` | `claim_position_fee` | pool, both mints |
+| `GetPool`, `GetPosition` | decoded accounts | the account |
+| `GetPositionsByUser`, `GetUserPositionByPool` | positions whose NFT the user holds | the user's Token-2022 accounts, then their positions |
+| `GetUnclaimFee` | fees a claim would pay now | position, pool |
+
+Notes:
+
+- A position is found from its NFT mint: the position is the PDA `["position", mint]` and the NFT starts in the PDA `["position_nft_account", mint]`. If the NFT was moved, pass its account as `PositionNftAccount`.
+- `CreatePosition` makes no RPC call and `AddLiquidity` does not read the position, so both can go in one transaction.
+- `CreateCustomPool` always passes both mints' token badge PDAs as remaining accounts, as the TypeScript SDK does; the program reads them only for mints that need a badge.
+- `Swap` uses `swap2` for all three modes and passes the DAMM v2 program ID when there is no referral. With `RateLimited` set (from the quote), it adds the instructions sysvar as the first remaining account, which the program requires inside a rate limiter window.
+- `ClaimPositionFee` returns one instruction, so it cannot create token accounts: the owner's associated token accounts for both mints must exist.
+- Only `Swap` wraps SOL. Wrap it yourself before `CreateCustomPool` or `AddLiquidity` on a wSOL pool. Wrapped SOL received or left over stays wrapped.
+- `GetPositionsByUser` makes one `getTokenAccountsByOwner` call (Token-2022 program) and one `getMultipleAccounts` call per 100 positions; NFTs that are not DAMM-owned positions are skipped. Results are sorted by total liquidity, largest first.
+- Reads use `confirmed` commitment and check the account's owner and discriminator.
+
 ## Tests
 
+Tests that need a local validator are behind the `integration` build tag, so plain `go test ./...` does not build or run them.
+
 ```bash
-go test ./...
+go test ./...                     # no validator needed
+go test -tags integration ./...   # starts solana-test-validator
+```
+
+The integration tests need `solana-test-validator` on your `PATH` (tested with Agave 3.1.10). Each test starts its own validator on free local ports with a fresh ledger and stops it when the test ends. Nothing connects to devnet or mainnet. If a test run is killed before it cleans up, stop the leftover validator with `pkill solana-test-validator`.
+
+`client` runs every client method on one validator: it creates a pool (SPL token and wSOL, 1% flat fee, fees in both tokens), creates a position and adds liquidity in one transaction, adds more, swaps in all three modes and both directions plus one swap with a referral, claims both positions' fees, removes liquidity, and runs every read. A second pool with a Token-2022 token A checks that each method picks the right token program. Each swap passes its quote as the limit and checks balances, LP, protocol and referral fees and the next sqrt price against it exactly. Each claim pays exactly what `GetUnclaimFee` returned.
+
+The validator loads the program binary from `internal/testvalidator/testdata`, dumped from mainnet on 2026-12-05 (UTC) at slot 477684258:
+
+| File | Program | Last deployed in slot | SHA-256 |
+| --- | --- | --- | --- |
+| `cp_amm.so` | `cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG` | 457080014 | `967ff9fb161eec2e62f66d2c899100739fb747c445f697b8625c86b31b9a2022` |
+
+To check or refresh it:
+
+```bash
+cd internal/testvalidator/testdata
+shasum -a 256 -c programs.sha256
+solana program dump -um cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG cp_amm.so
+shasum -a 256 cp_amm.so > programs.sha256
 ```
 
 ### Quote test vectors
