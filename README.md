@@ -136,10 +136,13 @@ Notes:
 - `CreatePosition` makes no RPC call and `AddLiquidity` does not read the position, so both can go in one transaction.
 - `CreateCustomPool` always passes both mints' token badge PDAs as remaining accounts, as the TypeScript SDK does; the program reads them only for mints that need a badge.
 - `Swap` uses `swap2` for all three modes and passes the DAMM v2 program ID when there is no referral. With `RateLimited` set (from the quote), it adds the instructions sysvar as the first remaining account, which the program requires inside a rate limiter window.
+- For a Token-2022 mint, pass its current-epoch transfer fee from the mint's `TransferFeeConfig` in `TokenATransferFee` or `TokenBTransferFee`. A non-zero fee returns `ErrUnsupported`. The quote cannot see the mint: passing a zero fee for a mint that has one gives a wrong amount, and the swap then fails its slippage check.
 - `ClaimPositionFee` returns one instruction, so it cannot create token accounts: the owner's associated token accounts for both mints must exist.
 - Only `Swap` wraps SOL. Wrap it yourself before `CreateCustomPool` or `AddLiquidity` on a wSOL pool. Wrapped SOL received or left over stays wrapped.
 - `GetPositionsByUser` makes one `getTokenAccountsByOwner` call (Token-2022 program) and one `getMultipleAccounts` call per 100 positions; NFTs that are not DAMM-owned positions are skipped. Results are sorted by total liquidity, largest first.
 - Reads use `confirmed` commitment and check the account's owner and discriminator.
+
+The original functions still work: `instructions.GetPool`, `GetPosition`, `GetPositionsByUser`, `GetUserPositionByPool` and `ClaimPositionFee`. They return the original `common` types and read at the node's default commitment (`finalized`), so a new account shows up after about 13 seconds on a local validator. `instructions.GetPositionsByUser` used to fail when the wallet held any Token-2022 token with a balance of 1 that is not a position NFT; it now skips it. `helpers.GetUnclaimReward` is unchanged and wrong for large fee totals: it reads only 16 of the 32 fee-per-liquidity bytes and does not cap at u64. Use `client.GetUnclaimFee`.
 
 ## Tests
 
@@ -152,7 +155,25 @@ go test -tags integration ./...   # starts solana-test-validator
 
 The integration tests need `solana-test-validator` on your `PATH` (tested with Agave 3.1.10). Each test starts its own validator on free local ports with a fresh ledger and stops it when the test ends. Nothing connects to devnet or mainnet. If a test run is killed before it cleans up, stop the leftover validator with `pkill solana-test-validator`.
 
-`client` runs every client method on one validator: it creates a pool (SPL token and wSOL, 1% flat fee, fees in both tokens), creates a position and adds liquidity in one transaction, adds more, swaps in all three modes and both directions plus one swap with a referral, claims both positions' fees, removes liquidity, and runs every read. A second pool with a Token-2022 token A checks that each method picks the right token program. Each swap passes its quote as the limit and checks balances, LP, protocol and referral fees and the next sqrt price against it exactly. Each claim pays exactly what `GetUnclaimFee` returned.
+`client` runs every client method on one validator: it creates a pool (SPL token and wSOL, 1% flat fee, fees in both tokens), creates a position and adds liquidity in one transaction, adds more, swaps in all three modes across both directions plus one swap with a referral, claims both positions' fees, removes liquidity, and runs every read. A second pool with a Token-2022 token A checks that each method picks the right token program. It also checks the original read functions against the client and moves a position NFT to another wallet, which then adds liquidity, claims and removes liquidity through `PositionNftAccount`. Each claim pays exactly what `GetUnclaimFee` returned.
+
+`TestSwapMatrix` gives each fee setup a new pool can have its own pool (about 4 minutes):
+
+| Pool | What it checks |
+| --- | --- |
+| BothToken, OnlyB, Compounding (1% flat) | every swap mode both ways, a referral swap both ways (token A referral for BothToken B to A); OnlyB and Compounding fees all in token B |
+| Linear time scheduler, fee falls every slot / every second | the clock moves between quoting and landing, so only the landed-clock quote matches |
+| Linear time scheduler (slot activation) | rejected before activation, then period 0, mid-schedule, after the end |
+| Exponential time scheduler (timestamp activation) | period 0, mid-schedule, after the end |
+| Linear market cap scheduler | starting price, mid-schedule, past the last period, back below the start |
+| Exponential market cap scheduler | starting price, mid-schedule, after it expires |
+| Dynamic fee | fee rises over three quick buys; references move after the filter period |
+| Narrow price range (0.99 to 1.01), BothToken and OnlyB | partial fill stops at each end (OnlyB B to A: fee on input, also with a referral); exact-out past the range fails in quote and program, both ways |
+| Token-2022 mint with a 1% transfer fee | the program creates the pool; with the fee read from the mint, the quote returns `ErrUnsupported` |
+
+Every swap is quoted twice. The first quote, at the latest clock, gives the limit the swap is sent with. After the swap lands, the pre-swap pool is quoted again at the transaction's slot and block time, which is the clock the program used. Balances, vault and reserve changes, LP, compounding, protocol and referral fees, and the next sqrt price must equal that second quote exactly. Scheduler steps wait for their point in the schedule and fail if the swap lands outside it.
+
+No new pool can use the rate limiter (the program rejects it), so it is not in this matrix.
 
 The validator loads the program binary from `internal/testvalidator/testdata`, dumped from mainnet on 2026-12-05 (UTC) at slot 477684258:
 
