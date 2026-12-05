@@ -6,6 +6,9 @@ import (
 	"github.com/gagliardetto/solana-go"
 )
 
+// ClaimPositionFee returns a claim_position_fee instruction from accounts the caller derives.
+//
+// Deprecated: use client.DammClient.ClaimPositionFee, which finds the accounts.
 func ClaimPositionFee(
 	pool solana.PublicKey,
 	position solana.PublicKey,
