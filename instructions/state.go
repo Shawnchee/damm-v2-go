@@ -3,6 +3,7 @@ package instructions
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -65,11 +66,12 @@ func GetPositionsByUser(
 	positionStates := make([]*common.PositionState, len(positionAddresses))
 	for i, address := range positionAddresses {
 		account, err := rpcClient.GetAccountInfo(ctx, address)
+		// solana-go reports a missing account as ErrNotFound: a Token-2022 token that is not a position NFT.
+		if errors.Is(err, rpc.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to get position account: %w", err)
-		}
-		if account == nil || account.Value == nil {
-			continue
 		}
 
 		positionState, err := helpers.DeserializePosition(account.Value.Data.GetBinary())
