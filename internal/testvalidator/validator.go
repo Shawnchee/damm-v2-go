@@ -40,7 +40,8 @@ type Validator struct {
 // Start launches solana-test-validator with the DAMM v2 program on
 // a fresh ledger, waits until it is healthy, and stops it when the test ends.
 // It fails the test if the validator binary is missing or does not start.
-func Start(t testing.TB) *Validator {
+// accountDirs name folders under testdata whose JSON account dumps are loaded at genesis.
+func Start(t testing.TB, accountDirs ...string) *Validator {
 	t.Helper()
 
 	bin, err := exec.LookPath("solana-test-validator")
@@ -65,6 +66,9 @@ func Start(t testing.TB) *Validator {
 		"--gossip-port", strconv.Itoa(freePort(t)),
 		"--mint", payer.PublicKey().String(),
 		"--bpf-program", dammProgramID, filepath.Join(programs, "cp_amm.so"),
+	}
+	for _, d := range accountDirs {
+		args = append(args, "--account-dir", filepath.Join(programs, d))
 	}
 
 	logPath := filepath.Join(ledger, "test-validator-output.log")
