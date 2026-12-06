@@ -9,8 +9,16 @@ on:
 permissions:
   contents: read
 
+# a newer push to the same branch cancels the older run
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   GO_VERSION: 1.27.x
+  # local validator for the integration tests, same release as local runs
+  AGAVE_VERSION: 3.1.10
+  AGAVE_SHA256: a7205ff29bcf0f7199740225ecae2b85a28ea9668892d5ec21bd9749882984a1
 
 jobs:
   vet:
@@ -33,6 +41,47 @@ jobs:
 
       - name: Vet integration tests
         run: go vet -tags integration ./...
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Cache Agave
+        id: agave-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/agave
+          key: agave-${{ env.AGAVE_VERSION }}-${{ env.AGAVE_SHA256 }}-${{ runner.os }}-${{ runner.arch }}
+
+      # only solana-test-validator is needed; the checksum pins the exact release tarball
+      - name: Install Agave
+        if: steps.agave-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/agave.tar.bz2" \
+            "https://github.com/anza-xyz/agave/releases/download/v${AGAVE_VERSION}/solana-release-x86_64-unknown-linux-gnu.tar.bz2"
+          echo "${AGAVE_SHA256}  $RUNNER_TEMP/agave.tar.bz2" | sha256sum -c -
+          mkdir -p "$HOME/agave"
+          tar -xjf "$RUNNER_TEMP/agave.tar.bz2" -C "$HOME/agave" --strip-components=2 \
+            solana-release/bin/solana-test-validator
+
+      - name: Add Agave to PATH
+        run: |
+          echo "$HOME/agave" >> "$GITHUB_PATH"
+          "$HOME/agave/solana-test-validator" --version
+
+      # unit tests plus the local validator tests; nothing reaches devnet or mainnet.
+      # -p 1 runs one package at a time so validators do not compete for CPU in timed fee windows.
+      - name: Test
+        run: go test -p 1 -v -tags integration -timeout 20m ./...
 
   # advisories in the code paths this module calls, standard library included
   govulncheck:
