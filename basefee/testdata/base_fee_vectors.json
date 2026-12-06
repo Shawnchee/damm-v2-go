@@ -1,0 +1,68 @@
+{
+  "generator": "goldengen codec: cp-amm 0.2.5 (5398b5c) base fee structs",
+  "vectors": [
+    {
+      "borsh": "0065cd1d000000002c01080706050403020187d612000000000000",
+      "fields": {
+        "base_fee_mode": 0,
+        "cliff_fee_numerator": 500000000,
+        "number_of_period": 300,
+        "period_frequency": 72623859790382856,
+        "reduction_factor": 1234567
+      },
+      "name": "time_scheduler_linear",
+      "pod_aligned": "0065cd1d000000000000000000002c01080706050403020187d6120000000000"
+    },
+    {
+      "borsh": "0065cd1d000000002c01080706050403020187d612000000000001",
+      "fields": {
+        "base_fee_mode": 1,
+        "cliff_fee_numerator": 500000000,
+        "number_of_period": 300,
+        "period_frequency": 72623859790382856,
+        "reduction_factor": 1234567
+      },
+      "name": "time_scheduler_exponential",
+      "pod_aligned": "0065cd1d000000000100000000002c01080706050403020187d6120000000000"
+    },
+    {
+      "borsh": "80969800000000000b0a0403020128230000887766554433221102",
+      "fields": {
+        "base_fee_mode": 2,
+        "cliff_fee_numerator": 10000000,
+        "fee_increment_bps": 2571,
+        "max_fee_bps": 9000,
+        "max_limiter_duration": 16909060,
+        "reference_amount": 1234605616436508552
+      },
+      "name": "rate_limiter",
+      "pod_aligned": "80969800000000000200000000000b0a04030201282300008877665544332211"
+    },
+    {
+      "borsh": "0084d717000000000302070605040b0a0908131211100f0e0d0c03",
+      "fields": {
+        "base_fee_mode": 3,
+        "cliff_fee_numerator": 400000000,
+        "number_of_period": 515,
+        "reduction_factor": 868365761009226259,
+        "scheduler_expiration_duration": 134810123,
+        "sqrt_price_step_bps": 67438087
+      },
+      "name": "market_cap_scheduler_linear",
+      "pod_aligned": "0084d717000000000300000000000302070605040b0a0908131211100f0e0d0c"
+    },
+    {
+      "borsh": "0084d717000000000302070605040b0a0908131211100f0e0d0c04",
+      "fields": {
+        "base_fee_mode": 4,
+        "cliff_fee_numerator": 400000000,
+        "number_of_period": 515,
+        "reduction_factor": 868365761009226259,
+        "scheduler_expiration_duration": 134810123,
+        "sqrt_price_step_bps": 67438087
+      },
+      "name": "market_cap_scheduler_exponential",
+      "pod_aligned": "0084d717000000000400000000000302070605040b0a0908131211100f0e0d0c"
+    }
+  ]
+}

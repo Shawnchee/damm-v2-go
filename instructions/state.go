@@ -3,15 +3,19 @@ package instructions
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 
-	"github.com/dannwee/dbc-go/common"
-	"github.com/dannwee/dbc-go/helpers"
+	"github.com/MeteoraAg/damm-v2-go/common"
+	"github.com/MeteoraAg/damm-v2-go/helpers"
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
 )
 
+// GetPool reads a Pool into the original struct, at the node's default commitment.
+//
+// Deprecated: Use client.DammClient.GetPool, which returns the generated struct with every field.
 func GetPool(ctx context.Context, poolAddress solana.PublicKey, rpcClient *rpc.Client) (*common.Pool, error) {
 	account, err := rpcClient.GetAccountInfo(ctx, poolAddress)
 	if err != nil {
@@ -36,6 +40,10 @@ func GetPool(ctx context.Context, poolAddress solana.PublicKey, rpcClient *rpc.C
 	return helpers.DeserializePool(data)
 }
 
+// GetPositionsByUser returns every position whose NFT user holds, largest total liquidity first,
+// in the original structs.
+//
+// Deprecated: Use client.DammClient.GetPositionsByUser.
 func GetPositionsByUser(
 	ctx context.Context,
 	rpcClient *rpc.Client,
@@ -65,11 +73,12 @@ func GetPositionsByUser(
 	positionStates := make([]*common.PositionState, len(positionAddresses))
 	for i, address := range positionAddresses {
 		account, err := rpcClient.GetAccountInfo(ctx, address)
+		// solana-go reports a missing account as ErrNotFound: a Token-2022 token that is not a position NFT.
+		if errors.Is(err, rpc.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to get position account: %w", err)
-		}
-		if account == nil || account.Value == nil {
-			continue
 		}
 
 		positionState, err := helpers.DeserializePosition(account.Value.Data.GetBinary())
@@ -109,6 +118,9 @@ func GetPositionsByUser(
 	return positionResults, nil
 }
 
+// GetPosition reads a Position into the original struct, at the node's default commitment.
+//
+// Deprecated: Use client.DammClient.GetPosition, which returns the generated struct.
 func GetPosition(ctx context.Context, positionAddress solana.PublicKey, rpcClient *rpc.Client) (*common.PositionState, error) {
 	account, err := rpcClient.GetAccountInfo(ctx, positionAddress)
 	if err != nil {
@@ -133,6 +145,9 @@ func GetPosition(ctx context.Context, positionAddress solana.PublicKey, rpcClien
 	return helpers.DeserializePosition(data)
 }
 
+// GetUserPositionByPool returns the positions in pool whose NFT user holds, in the original structs.
+//
+// Deprecated: Use client.DammClient.GetUserPositionByPool.
 func GetUserPositionByPool(
 	ctx context.Context,
 	rpcClient *rpc.Client,

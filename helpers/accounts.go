@@ -1,11 +1,11 @@
 package helpers
 
 import (
-	"github.com/dannwee/dbc-go/common"
+	"github.com/MeteoraAg/damm-v2-go/common"
 	"github.com/gagliardetto/solana-go"
 )
 
-// Derives the event authority PDA
+// DeriveEventAuthorityPDA returns the program's event authority PDA, ["__event_authority"].
 func DeriveEventAuthorityPDA() solana.PublicKey {
 	seeds := [][]byte{[]byte("__event_authority")}
 	address, _, err := solana.FindProgramAddress(seeds, solana.MustPublicKeyFromBase58(common.DammV2ProgramID))
@@ -15,7 +15,7 @@ func DeriveEventAuthorityPDA() solana.PublicKey {
 	return address
 }
 
-// Derives the pool authority PDA
+// DerivePoolAuthorityPDA returns the pool authority PDA, ["pool_authority"].
 func DerivePoolAuthorityPDA() solana.PublicKey {
 	seeds := [][]byte{[]byte("pool_authority")}
 	address, _, err := solana.FindProgramAddress(seeds, solana.MustPublicKeyFromBase58(common.DammV2ProgramID))
@@ -25,7 +25,7 @@ func DerivePoolAuthorityPDA() solana.PublicKey {
 	return address
 }
 
-// Derives the position PDA from a position NFT mint
+// DerivePositionPDA returns the position address for a position NFT mint, ["position", nft mint].
 func DerivePositionPDA(positionNft solana.PublicKey) (solana.PublicKey, error) {
 	seeds := [][]byte{[]byte("position"), positionNft.Bytes()}
 	address, _, err := solana.FindProgramAddress(seeds, solana.MustPublicKeyFromBase58(common.DammV2ProgramID))

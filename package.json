@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "description": "Pins the Codama tools used to generate clients/go",
+  "devDependencies": {
+    "@codama/cli": "1.6.3",
+    "@codama/renderers-go": "2.1.0"
+  }
+}
