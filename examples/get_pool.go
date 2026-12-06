@@ -11,6 +11,7 @@ import (
 	"github.com/gagliardetto/solana-go/rpc"
 )
 
+// GetPool reads and prints a pool with the original functions. Replace the placeholder keys and RPC URL before running it.
 func GetPool() {
 	rpcClient := rpc.New("https://api.mainnet-beta.solana.com")
 

@@ -14,6 +14,7 @@ import (
 	"github.com/MeteoraAg/damm-v2-go/instructions"
 )
 
+// ClaimPositionFee claims a position's fees with the original functions. Replace the placeholder keys and RPC URL before running it.
 func ClaimPositionFee() {
 	ctx := context.Background()
 	client := rpc.New("https://api.mainnet-beta.solana.com")

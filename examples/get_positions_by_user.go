@@ -11,6 +11,7 @@ import (
 	"github.com/gagliardetto/solana-go/rpc"
 )
 
+// GetPositionsByUser lists a wallet's positions with the original functions. Replace the placeholder keys and RPC URL before running it.
 func GetPositionsByUser() {
 	rpcClient := rpc.New("https://api.mainnet-beta.solana.com")
 

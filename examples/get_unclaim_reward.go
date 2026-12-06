@@ -12,6 +12,7 @@ import (
 	"github.com/gagliardetto/solana-go/rpc"
 )
 
+// GetUnclaimReward prints a position's unclaimed fees and rewards with the original functions. Replace the placeholder keys and RPC URL before running it.
 func GetUnclaimReward() {
 	rpcClient := rpc.New("https://api.mainnet-beta.solana.com")
 
