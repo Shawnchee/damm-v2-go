@@ -173,7 +173,28 @@ The integration tests need `solana-test-validator` on your `PATH` (tested with A
 
 Every swap is quoted twice. The first quote, at the latest clock, gives the limit the swap is sent with. After the swap lands, the pre-swap pool is quoted again at the transaction's slot and block time, which is the clock the program used. Balances, vault and reserve changes, LP, compounding, protocol and referral fees, and the next sqrt price must equal that second quote exactly. Scheduler steps wait for their point in the schedule and fail if the swap lands outside it.
 
-No new pool can use the rate limiter (the program rejects it), so it is not in this matrix.
+No new pool can use the rate limiter (the program rejects it), so it is not in this matrix. `TestRateLimiter` instead swaps on a rate-limiter pool cloned unedited from mainnet. The validator's clock is real time and this pool's window (activation timestamp plus `max_limiter_duration`) has ended, so the test proves the post-window fee only: swaps in all three modes, B to A and A to B, equal the quote, and the quote marks none of them rate limited (so no instructions sysvar is sent). Quotes of a 0.01 SOL and a 4 SOL buy (four times the limiter's reference amount) on the same pool state give the same fee rate. The size-based fee inside a window, and `Swap` adding the instructions sysvar for it, are not tested on the validator; the fee is checked offline against the program's code only, in the 913 quote vectors below.
+
+`internal/testvalidator/testdata/ratelimiter` holds the cloned accounts as `solana account` JSON dumps (public on-chain data, no keys), loaded at genesis with `--account-dir`. They were dumped from mainnet on 2026-12-06 (UTC) between slots 478009128 and 478009141:
+
+| Account | Address |
+| --- | --- |
+| Pool (OnlyB fees, timestamp activation) | `4KZHM9qhtKBBFeNkjXviqHA7HDbfqgRquyTN2SgvNCsH` |
+| Token A mint (SPL Token) | `CpAVM4LZC1ghe4dmntJHecW8i1itVNGwp4fj3s2Eq7rQ` |
+| Token A vault | `Gm5NmdjAMu1qXSZGk9QeDpJnds4P54x14Jig1DzB4Eit` |
+| Token B vault (wrapped SOL) | `5WhZKWXhGkAsw5gTsLXHWdSiYDSSrVy4NRZS95KnEgmQ` |
+
+To refresh them:
+
+```bash
+cd internal/testvalidator/testdata/ratelimiter
+for a in 4KZHM9qhtKBBFeNkjXviqHA7HDbfqgRquyTN2SgvNCsH CpAVM4LZC1ghe4dmntJHecW8i1itVNGwp4fj3s2Eq7rQ \
+  Gm5NmdjAMu1qXSZGk9QeDpJnds4P54x14Jig1DzB4Eit 5WhZKWXhGkAsw5gTsLXHWdSiYDSSrVy4NRZS95KnEgmQ; do
+  solana account -um $a --output json --output-file $a.json
+done
+```
+
+The pool is live on mainnet, so a refresh may change its reserves; the swap amounts in `TestRateLimiter` may then need updating.
 
 The validator loads the program binary from `internal/testvalidator/testdata`, dumped from mainnet on 2026-12-05 (UTC) at slot 477684258:
 
