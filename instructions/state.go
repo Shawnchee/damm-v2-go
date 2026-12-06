@@ -13,6 +13,9 @@ import (
 	"github.com/gagliardetto/solana-go/rpc"
 )
 
+// GetPool reads a Pool into the original struct, at the node's default commitment.
+//
+// Deprecated: Use client.DammClient.GetPool, which returns the generated struct with every field.
 func GetPool(ctx context.Context, poolAddress solana.PublicKey, rpcClient *rpc.Client) (*common.Pool, error) {
 	account, err := rpcClient.GetAccountInfo(ctx, poolAddress)
 	if err != nil {
@@ -37,6 +40,10 @@ func GetPool(ctx context.Context, poolAddress solana.PublicKey, rpcClient *rpc.C
 	return helpers.DeserializePool(data)
 }
 
+// GetPositionsByUser returns every position whose NFT user holds, largest total liquidity first,
+// in the original structs.
+//
+// Deprecated: Use client.DammClient.GetPositionsByUser.
 func GetPositionsByUser(
 	ctx context.Context,
 	rpcClient *rpc.Client,
@@ -111,6 +118,9 @@ func GetPositionsByUser(
 	return positionResults, nil
 }
 
+// GetPosition reads a Position into the original struct, at the node's default commitment.
+//
+// Deprecated: Use client.DammClient.GetPosition, which returns the generated struct.
 func GetPosition(ctx context.Context, positionAddress solana.PublicKey, rpcClient *rpc.Client) (*common.PositionState, error) {
 	account, err := rpcClient.GetAccountInfo(ctx, positionAddress)
 	if err != nil {
@@ -135,6 +145,9 @@ func GetPosition(ctx context.Context, positionAddress solana.PublicKey, rpcClien
 	return helpers.DeserializePosition(data)
 }
 
+// GetUserPositionByPool returns the positions in pool whose NFT user holds, in the original structs.
+//
+// Deprecated: Use client.DammClient.GetUserPositionByPool.
 func GetUserPositionByPool(
 	ctx context.Context,
 	rpcClient *rpc.Client,

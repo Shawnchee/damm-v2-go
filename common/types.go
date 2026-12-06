@@ -5,6 +5,9 @@ import (
 	"lukechampine.com/uint128"
 )
 
+// BaseFeeStruct is the original June 2025 base fee layout. The program now stores the base fee as 32 bytes whose meaning depends on the fee mode; see package basefee.
+//
+// Deprecated: Use the generated cp_amm types with the basefee package.
 type BaseFeeStruct struct {
 	CliffFeeNumerator uint64
 	FeeSchedulerMode  uint8
@@ -15,6 +18,9 @@ type BaseFeeStruct struct {
 	Padding1          uint64
 }
 
+// DynamicFeeStruct is the original dynamic fee layout inside the pool fees.
+//
+// Deprecated: Use the generated cp_amm.DynamicFeeStruct.
 type DynamicFeeStruct struct {
 	Initialized              uint8
 	Padding                  [7]uint8
@@ -31,6 +37,9 @@ type DynamicFeeStruct struct {
 	VolatilityReference      uint128.Uint128
 }
 
+// PoolFeesStruct is the original pool fee layout.
+//
+// Deprecated: Use the generated cp_amm.PoolFeesStruct.
 type PoolFeesStruct struct {
 	BaseFee            BaseFeeStruct
 	ProtocolFeePercent uint8
@@ -41,6 +50,9 @@ type PoolFeesStruct struct {
 	Padding1           [2]uint64
 }
 
+// PoolMetrics is the original pool fee totals layout.
+//
+// Deprecated: Use the generated cp_amm.PoolMetrics.
 type PoolMetrics struct {
 	TotalLpAFee       uint128.Uint128
 	TotalLpBFee       uint128.Uint128
@@ -52,6 +64,9 @@ type PoolMetrics struct {
 	Padding           uint64
 }
 
+// RewardInfo is the original layout of one pool reward slot.
+//
+// Deprecated: Use the generated cp_amm.RewardInfo.
 type RewardInfo struct {
 	Initialized                         uint8
 	RewardTokenFlag                     uint8
@@ -68,6 +83,9 @@ type RewardInfo struct {
 	CumulativeSecondsWithEmptyLiquidity uint64
 }
 
+// Pool is the original June 2025 pool struct, decoded by hand. Fields added since sit in its padding.
+//
+// Deprecated: Use the generated cp_amm.Pool.
 type Pool struct {
 	PoolFees               PoolFeesStruct
 	TokenAMint             solana.PublicKey
@@ -101,11 +119,13 @@ type Pool struct {
 	RewardInfos            [2]RewardInfo
 }
 
+// PositionNftAccount is a position NFT mint and the token account holding it.
 type PositionNftAccount struct {
 	PositionNft        solana.PublicKey
 	PositionNftAccount solana.PublicKey
 }
 
+// TokenAccountLayout is the SPL token account layout.
 type TokenAccountLayout struct {
 	Mint            solana.PublicKey
 	Owner           solana.PublicKey
@@ -117,17 +137,26 @@ type TokenAccountLayout struct {
 	CloseAuthority  solana.PublicKey
 }
 
+// PositionMetrics is the original position fee totals layout.
+//
+// Deprecated: Use the generated cp_amm.PositionMetrics.
 type PositionMetrics struct {
 	TotalClaimedAFee uint64
 	TotalClaimedBFee uint64
 }
 
+// UserRewardInfo is the original layout of one position reward slot.
+//
+// Deprecated: Use the generated cp_amm.UserRewardInfo.
 type UserRewardInfo struct {
 	RewardPerTokenCheckpoint [32]uint8
 	RewardPendings           uint64
 	TotalClaimedRewards      uint64
 }
 
+// PositionState is the original June 2025 position struct, decoded by hand.
+//
+// Deprecated: Use the generated cp_amm.Position.
 type PositionState struct {
 	Pool                     solana.PublicKey
 	NftMint                  solana.PublicKey
@@ -143,6 +172,7 @@ type PositionState struct {
 	Padding                  [6]uint128.Uint128
 }
 
+// PositionResult is a position found for a user: its NFT account, address and state.
 type PositionResult struct {
 	PositionNftAccount solana.PublicKey
 	Position           solana.PublicKey
@@ -153,6 +183,7 @@ const (
 	LIQUIDITY_SCALE = 128
 )
 
+// UnclaimReward is the result of helpers.GetUnclaimReward: unclaimed fees per token and rewards.
 type UnclaimReward struct {
 	FeeTokenA uint128.Uint128
 	FeeTokenB uint128.Uint128

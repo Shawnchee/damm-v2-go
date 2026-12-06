@@ -9,7 +9,11 @@ import (
 	"lukechampine.com/uint128"
 )
 
-// Deserializes pool data
+// DeserializePool decodes pool account data, discriminator included, into the original struct.
+// It panics on data shorter than a pool account, and reads the base fee in the time
+// scheduler layout whatever its mode.
+//
+// Deprecated: Use client.DammClient.GetPool, which decodes the generated cp_amm.Pool.
 func DeserializePool(data []byte) (*common.Pool, error) {
 	if len(data) < 8 {
 		return nil, fmt.Errorf("data too short")
@@ -151,7 +155,10 @@ func DeserializePool(data []byte) (*common.Pool, error) {
 	return pool, nil
 }
 
-// Deserializes position data
+// DeserializePosition decodes position account data, discriminator included, into the original struct.
+// It panics on data shorter than a position account.
+//
+// Deprecated: Use client.DammClient.GetPosition.
 func DeserializePosition(data []byte) (*common.PositionState, error) {
 	if len(data) < 8 {
 		return nil, fmt.Errorf("data too short")

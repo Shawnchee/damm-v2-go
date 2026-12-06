@@ -9,7 +9,7 @@ import (
 	"github.com/gagliardetto/solana-go/rpc"
 )
 
-// Retrieves all position NFT accounts owned by a user
+// GetAllPositionNftAccountByOwner returns the position NFT accounts a user owns
 func GetAllPositionNftAccountByOwner(
 	ctx context.Context,
 	rpcClient *rpc.Client,

@@ -16,7 +16,11 @@ func reverseBytes(b []byte) []byte {
 	return reversed
 }
 
-// GetUnclaimReward calculates the unclaimed rewards for a position
+// GetUnclaimReward returns a position's unclaimed fees and rewards. It reads only the low
+// 16 of the 32 fee-per-liquidity bytes and does not cap at u64; client.DammClient.GetUnclaimFee
+// computes the fees exactly.
+//
+// Deprecated: Use client.DammClient.GetUnclaimFee for fees.
 func GetUnclaimReward(poolState *common.Pool, positionState *common.PositionState) (*common.UnclaimReward, error) {
 	// Calculate total position liquidity
 	totalPositionLiquidity := positionState.UnlockedLiquidity.
