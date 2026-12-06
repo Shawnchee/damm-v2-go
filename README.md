@@ -155,6 +155,8 @@ go test -tags integration ./...   # starts solana-test-validator
 
 The integration tests need `solana-test-validator` on your `PATH` (tested with Agave 3.1.10). Each test starts its own validator on free local ports with a fresh ledger and stops it when the test ends. Nothing connects to devnet or mainnet. If a test run is killed before it cleans up, stop the leftover validator with `pkill solana-test-validator`.
 
+CI (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`: build, `go vet` with and without the `integration` tag, govulncheck, and `go test -tags integration ./...`. It installs only `solana-test-validator` from the Agave 3.1.10 Linux release, checked against a pinned SHA-256, and caches it between runs.
+
 `client` runs every client method on one validator: it creates a pool (SPL token and wSOL, 1% flat fee, fees in both tokens), creates a position and adds liquidity in one transaction, adds more, swaps in all three modes across both directions plus one swap with a referral, claims both positions' fees, removes liquidity, and runs every read. A second pool with a Token-2022 token A checks that each method picks the right token program. It also checks the original read functions against the client and moves a position NFT to another wallet, which then adds liquidity, claims and removes liquidity through `PositionNftAccount`. Each claim pays exactly what `GetUnclaimFee` returned.
 
 `TestSwapMatrix` gives each fee setup a new pool can have its own pool (about 4 minutes):
