@@ -31,6 +31,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Vet integration tests
+        run: go vet -tags integration ./...
+
   # advisories in the code paths this module calls, standard library included
   govulncheck:
     name: Govulncheck
